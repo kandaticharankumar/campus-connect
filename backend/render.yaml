@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: campus-backend
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    # Registration locking is local to a single process.
+    startCommand: gunicorn --workers 1 --threads 4 --bind 0.0.0.0:$PORT app:app
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.12"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
