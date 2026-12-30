@@ -83,6 +83,7 @@ function Identifier({ label, value, onChange }) {
   );
 }
 function Modal({
+  users,
   e,
   attendees,
   close,
@@ -167,13 +168,29 @@ function Modal({
       ) : (
         !attendees && (
           <form onSubmit={submit}>
-            <input
-              required
-              name="user_id"
-              placeholder="Student or organizer UUID"
-              aria-label="Registration user UUID"
-              defaultValue={uid}
-            />
+            {users.length ? (
+              <select
+                name="user_id"
+                aria-label="Register as"
+                required
+                defaultValue={uid}
+              >
+                <option value="">Select a user</option>
+                {users.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.public_name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                required
+                name="user_id"
+                aria-label="User ID"
+                placeholder="User ID"
+                defaultValue={uid}
+              />
+            )}
             <button
               disabled={
                 pending ||
@@ -191,9 +208,9 @@ function Modal({
     </dialog>
   );
 }
-function Reports({ events }) {
-  const count = total(events),
-    capacity = cap(events);
+function Reports({ events, report }) {
+  const count = report?.total_registrations ?? total(events),
+    capacity = report?.total_capacity ?? cap(events);
   function download() {
     const csv = [
       ["Event", "ID", "Organizer", "Registered", "Capacity", "Status"],
@@ -242,9 +259,10 @@ function Reports({ events }) {
           ["Total registrations", count, UserCheck, "Across listed events"],
           [
             "Active events",
-            events.filter((e) =>
-              ["open", "upcoming", "full", "filling fast"].includes(e.status),
-            ).length,
+            report?.active_events ??
+              events.filter((e) =>
+                ["open", "upcoming", "full", "filling fast"].includes(e.status),
+              ).length,
             CalendarCheck,
             full + " full",
           ],
@@ -258,7 +276,8 @@ function Reports({ events }) {
           ],
           [
             "Organizers",
-            new Set(events.map((e) => e.owner).filter(Boolean)).size,
+            report?.organizers ??
+              new Set(events.map((e) => e.owner).filter(Boolean)).size,
             Users,
             "Hosting listed events",
           ],
@@ -370,68 +389,66 @@ function Banner({ role, title, note, id, email, children }) {
     </section>
   );
 }
-function Draft({ uid }) {
+function CreateEvent({ uid, demo, refresh }) {
   const [message, set] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function submit(ev) {
+    ev.preventDefault();
+    const form = ev.currentTarget,
+      data = new FormData(form);
+    if (!uid || demo || busy) return;
+    setBusy(true);
+    set("");
+    try {
+      const created = await request("/events", {
+        title: data.get("title").trim(),
+        capacity: Number(data.get("capacity")),
+        organizer_id: uid,
+      });
+      form.reset();
+      set("Published " + created.title + ".");
+      refresh();
+    } catch (e) {
+      set(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <section>
       <div className="row">
         <h2>
           <CalendarPlus /> Create Event
         </h2>
-        <code>organizer_id: {uid || "Enter an organizer ID"}</code>
+        <code>New events are published as upcoming</code>
       </div>
-      <form
-        className="draft"
-        onChange={() => set("")}
-        onSubmit={(ev) => {
-          ev.preventDefault();
-          const draft = {
-            ...Object.fromEntries(new FormData(ev.currentTarget)),
-            organizer_id: uid,
-          };
-          const a = document.createElement("a");
-          a.href =
-            "data:application/json;charset=utf-8," +
-            encodeURIComponent(JSON.stringify(draft, null, 2));
-          a.download = "event-draft.json";
-          a.click();
-          set("Draft downloaded.");
-        }}
-      >
+      <form className="draft" onSubmit={submit}>
         <label>
           Title
-          <input name="title" required />
+          <input required maxLength={150} name="title" />
         </label>
         <label>
           Capacity
-          <input name="capacity" type="number" min="1" required />
+          <input
+            required
+            type="number"
+            name="capacity"
+            min="1"
+            max="2147483647"
+          />
         </label>
-        <label>
-          Status
-          <select name="status">
-            <option>open</option>
-            <option>draft</option>
-          </select>
-        </label>
-        <label>
-          Campus Venue
-          <input name="venue" />
-        </label>
-        <label>
-          Date & Time
-          <input type="datetime-local" name="datetime" />
-        </label>
-        <label>
-          Short Pitch
-          <input name="description" />
-        </label>
-        <div className="row">
-          <p>{message} The API does not support publishing events.</p>
-          <button className="blue">
-            <Download /> Download Draft
-          </button>
-        </div>
+        <button className="blue" disabled={!uid || busy || demo}>
+          {busy ? "Publishing?" : "Publish Event"}
+        </button>
       </form>
+      <p role="status">
+        {message ||
+          (demo
+            ? "Preview only"
+            : !uid
+              ? "Select an organizer above to publish."
+              : "")}
+      </p>
     </section>
   );
 }
@@ -454,6 +471,9 @@ function App() {
     [modal, open] = useState(null),
     [version, bump] = useState(0),
     [roster, select] = useState(null);
+  const directory = useRemote("/users");
+  const users = rows(directory, "users");
+  const report = useRemote(role === "admin" ? "/reports" : null, version);
   const source = useRemote("/events", version);
   const live = rows(source, "events");
   const demo = !!source.error;
@@ -638,7 +658,27 @@ function App() {
                 </select>
               </label>
             ) : (
-              role !== "admin" && (
+              role !== "admin" &&
+              (users.length ? (
+                <label>
+                  <Database />
+                  {org ? "Organizer" : "Student"}
+                  <select
+                    value={uid}
+                    onChange={(ev) => {
+                      setUid(ev.target.value);
+                      select(null);
+                    }}
+                  >
+                    <option value="">Select a user</option>
+                    {users.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.public_name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
                 <div className="line">
                   <Database />
                   <Identifier
@@ -648,7 +688,7 @@ function App() {
                     onChange={setUid}
                   />
                 </div>
-              )
+              ))
             )}
             <label className="role">
               <ArrowLeftRight /> Role
@@ -682,7 +722,13 @@ function App() {
           </div>
         )}
         {role === "admin" ? (
-          <Reports events={events} />
+          <>
+            <Feedback state={report} />
+            <Reports
+              report={report.data}
+              events={report.data?.events?.map(event) ?? events}
+            />
+          </>
         ) : (
           <>
             <Banner
@@ -707,12 +753,12 @@ function App() {
                       : ""}
                     {demo || mine.data
                       ? regs.length + " registrations"
-                      : "Enter your ID above"}
+                      : "Select a user above"}
                   </strong>
                 </div>
               </div>
             </Banner>
-            {org && <Draft uid={uid} />}
+            {org && <CreateEvent {...{ uid, demo, refresh }} />}
             <div className="row">
               {org ? (
                 <h2>Owned & Campus Events</h2>
@@ -774,13 +820,13 @@ function App() {
                   headers={[
                     "Registration ID",
                     "user_id",
-                    "Email",
+                    "Public name",
                     "Registered on",
                   ]}
                   data={attendees.map((p) => [
                     p.id,
                     p.user_id,
-                    p.email || p.user_email || p.user?.email,
+                    users.find((u) => u.id === p.user_id)?.public_name,
                     p.created_at,
                   ])}
                   empty={
@@ -789,7 +835,7 @@ function App() {
                       : demo
                         ? "Live rosters are unavailable in preview."
                         : !uid
-                          ? "Apply your organizer ID."
+                          ? "Select an organizer."
                           : people.error ||
                             (people.loading ? "Loading…" : "No attendees yet.")
                   }
@@ -816,7 +862,7 @@ function App() {
               empty={
                 mine.error ||
                 (!uid
-                  ? "Apply a user ID to load registrations."
+                  ? "Select a user to load registrations."
                   : mine.loading
                     ? "Loading…"
                     : "No registrations yet.")
@@ -829,7 +875,7 @@ function App() {
         <Modal
           e={modal}
           close={() => open(null)}
-          {...{ uid, setUid, demo, refresh }}
+          {...{ users, uid, setUid, demo, refresh }}
         />
       )}
     </>

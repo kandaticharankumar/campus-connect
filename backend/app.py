@@ -1,4 +1,5 @@
 import os
+from collections import Counter
 from datetime import datetime, timezone
 from threading import Lock
 from uuid import UUID, uuid4
@@ -113,9 +114,67 @@ def all_rows(table, fields, **filters):
             return rows
 
 
+def with_counts(event, count):
+    capacity = event["capacity"]
+    available = None if capacity is None else max(0, capacity - count)
+    status = event["status"]
+    if available == 0 and status in ("upcoming", "open"):
+        status = "full"
+    return {**event, "status": status, "registered_count": count,
+            "available_seats": available}
+
+
+def event_snapshot():
+    events = all_rows("events", EVENT_FIELDS)
+    counts = Counter(r["event_id"] for r in all_rows("registrations", "event_id"))
+    return [with_counts(e, counts[e["id"]]) for e in events]
+
+
+@app.get("/api/users")
+def public_users():
+    users = [{"id": row["id"], "public_name": row["public_name"].strip()}
+             for row in all_rows("users", "id,public_name")
+             if (row.get("public_name") or "").strip()]
+    return jsonify(sorted(users, key=lambda u: u["public_name"].casefold()))
+
+
 @app.get("/api/events")
 def list_events():
-    return jsonify(all_rows("events", EVENT_FIELDS))
+    return jsonify(event_snapshot())
+
+
+@app.get("/api/reports")
+def reports():
+    events = event_snapshot()
+    return jsonify(
+        events=events,
+        total_registrations=sum(e["registered_count"] for e in events),
+        total_capacity=sum(e["capacity"] or 0 for e in events),
+        active_events=sum(e["status"] in ("open", "upcoming", "full") for e in events),
+        organizers=len({e["organizer_id"] for e in events if e["organizer_id"]}),
+    )
+
+
+@app.post("/api/events")
+def create_event():
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify(error="Expected a JSON object"), 400
+    title = body.get("title")
+    capacity = body.get("capacity")
+    organizer = body.get("organizer_id")
+    if not valid_uuid(organizer):
+        return jsonify(error="Select a valid organizer"), 400
+    if not isinstance(title, str) or not 1 <= len(title.strip()) <= 150:
+        return jsonify(error="Enter a title between 1 and 150 characters"), 400
+    if type(capacity) is not int or not 1 <= capacity <= 2147483647:
+        return jsonify(error="Capacity must be a positive integer"), 400
+    if not supabase.table("users").select("id").eq("id", organizer).execute().data:
+        return jsonify(error="Organizer not found"), 404
+    event = {"id": str(uuid4()), "organizer_id": organizer, "title": title.strip(),
+             "capacity": capacity, "status": "upcoming"}
+    result = supabase.table("events").insert(event).execute()
+    return jsonify(with_counts(result.data[0], 0)), 201
 
 
 @app.get("/api/events/<id>")
@@ -125,7 +184,9 @@ def event_details(id):
     event = find_event(id)
     if not event:
         return jsonify(error="Event not found"), 404
-    return jsonify(event)
+    booked = (supabase.table("registrations").select("id", count="exact")
+              .eq("event_id", id).limit(1).execute())
+    return jsonify(with_counts(event, booked.count))
 
 
 @app.post("/api/registrations")
@@ -148,6 +209,8 @@ def create_registration():
         if not event:
             return jsonify(error="Event not found"), 404
 
+        if event["status"] in ("closed", "full", "draft", "cancelled"):
+            return jsonify(error="Event is not open for registration"), 409
         registrations = supabase.table("registrations")
         duplicate = (registrations.select("id").eq("event_id", event_id)
                      .eq("user_id", user_id).limit(1).execute())
