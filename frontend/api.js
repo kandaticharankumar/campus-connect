@@ -1,4 +1,4 @@
-﻿export const host = "https://demo-vsnp.onrender.com/api";
+export const host = "https://campus-connect-8y4z.onrender.com/api";
 export async function request(path, body, signal) {
   const response = await fetch(host + path, {
     credentials: "omit",
@@ -48,7 +48,9 @@ export function event(row) {
         ? "Career"
         : /sport|hoop|3v3/i.test(title)
           ? "Sports"
-          : /hack|tech|cloud|code|ai\b/i.test(title)
+          : /hack|tech|cloud|code|ai\b|python|data science|machine learning|docker|javascript|sql|api\b|react|kubernetes|git\b|cybersecurity/i.test(
+                title,
+              )
             ? "Tech & AI"
             : "Campus");
   const photo = { "Tech & AI": 0, "Music & Arts": 1, Career: 2 }[category];

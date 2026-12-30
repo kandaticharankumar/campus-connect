@@ -1,4 +1,4 @@
-﻿import {
+import {
   Check,
   Layers,
   Cpu,
@@ -38,7 +38,8 @@ function rows(state, name) {
     return [];
   }
 }
-const seats = (e) => (e.count ?? "—") + " / " + (e.capacity || "—");
+const seats = (e) =>
+  e.count == null ? e.capacity || "—" : e.count + " / " + (e.capacity || "—");
 const percent = (e) =>
   e.count != null && e.capacity
     ? Math.round((e.count / e.capacity) * 100)
@@ -242,7 +243,7 @@ function Reports({ events }) {
           [
             "Active events",
             events.filter((e) =>
-              ["open", "full", "filling fast"].includes(e.status),
+              ["open", "upcoming", "full", "filling fast"].includes(e.status),
             ).length,
             CalendarCheck,
             full + " full",
@@ -279,7 +280,7 @@ function Reports({ events }) {
           "Event ID",
           "Event",
           "Organizer ID",
-          "Seats filled",
+          "Seats / capacity",
           "Fill Rate",
           "Status",
         ]}
@@ -545,7 +546,11 @@ function App() {
           </div>
           <div className="actions">
             <div className="row">
-              <code>{seats(e)} capacity</code>
+              <code>
+                {e.count == null
+                  ? "Capacity: " + seats(e) + " seats"
+                  : seats(e) + " seats filled"}
+              </code>
               <code>{percent(e) != null && percent(e) + "%"}</code>
             </div>
             {percent(e) != null && (

@@ -1,4 +1,4 @@
-﻿import { test } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import { request, event, list } from "./api.js";
 
@@ -16,7 +16,10 @@ test("registration payload and conflict without credentials", async (t) => {
   const body = { user_id: "u", event_id: "e" };
   let status = 201;
   t.mock.method(globalThis, "fetch", async (url, options) => {
-    assert.equal(url, "https://demo-vsnp.onrender.com/api/registrations");
+    assert.equal(
+      url,
+      "https://campus-connect-8y4z.onrender.com/api/registrations",
+    );
     assert.equal(options.credentials, "omit");
     assert.equal(options.method, "POST");
     assert.deepEqual(JSON.parse(options.body), body);
